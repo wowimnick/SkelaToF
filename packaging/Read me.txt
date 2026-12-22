@@ -1,0 +1,63 @@
+SkelaToF 0.1.0 (beta)
+=====================
+
+Depth-only multi-person body tracking for the Orbbec Femto Bolt depth camera. The app shows the
+depth view with the tracked skeletons and sends every person's 3D joints over UDP to the game.
+
+
+What you need
+-------------
+- Windows 10 (1809 or newer) or Windows 11, 64-bit
+- An NVIDIA graphics card, GeForce RTX 20 series / GTX 16 series or newer (Turing or later), 4 GB of graphics memory
+  or more. Other graphics cards (AMD, Intel) cannot run the tracking model.
+- NVIDIA graphics driver 570 or newer. This is the only thing that is not included: get it from
+  https://www.nvidia.com/Download/index.aspx or the NVIDIA app.
+- About 7 GB of disk space
+
+
+What is included (nothing else to install)
+------------------------------------------
+- The app (.NET 8 and Windows App SDK built in)
+- The tracking engine with its own Python 3.11 runtime
+- NVIDIA CUDA 12.8 runtime libraries (cudart, cuBLAS, cuFFT, cuSOLVER, cuSPARSE, cuRAND, NVRTC) and TensorRT 11.5
+- The Orbbec Femto Bolt sensor library (Orbbec K4A wrapper 2.0.12, with its depth engine)
+- The tracking model, encrypted (kjt_model.kjm). It only opens with a license for this PC.
+
+
+Running it
+----------
+1. Start "SkelaToF". The engine starts with it.
+2. Licensing: open the License page and copy this PC's machine ID. A license file (.kjtlic) is issued for that ID.
+   Press "Import license" and pick the file. Tracking starts right away.
+3. First start on a graphics card model other than the RTX 5060 it was built on: the model is prepared for that card
+   once (1 to 3 minutes; the Overview page says "Preparing the model for this GPU"). After that it starts in about
+   a second.
+4. Open a recording (Sensor page) or connect the sensor. People are tracked and sent to the game over UDP (Output page).
+
+Without a license the app opens, shows the depth, plays recordings and lets you set everything up, but it does not
+track anyone: the model cannot be decrypted without a license for this PC.
+
+
+Where things are kept
+---------------------
+%LOCALAPPDATA%\KJT
+  license.kjtlic    the installed license
+  config.json       settings (floor, tracking, output)
+  models\           the model prepared for this graphics card (encrypted with the license key)
+  backgrounds\      empty-room captures
+  engine.log        engine log (send this when reporting a problem)
+Uninstalling removes the program but keeps this folder (the license and settings are kept for a reinstall).
+
+
+Licenses
+--------
+A license is tied to one PC: its Windows installation ID and its graphics card. Reinstalling Windows or changing the
+graphics card needs a new license. Moving the system clock back by more than a day stops tracking until it is fixed.
+
+
+Sensor
+------
+Orbbec Femto Bolt: plug it in (USB 3 port, and its power supply) and press Connect on the Sensor page. The app then
+reconnects to it by itself, also after a restart or if the cable is pulled. The sensor library included is Orbbec's K4A
+wrapper 2.0.12; it needs Femto Bolt firmware 1.1.2 or newer (1.1.3 recommended; update it with Orbbec Viewer if needed).
+The Microsoft Azure Kinect DK is not supported by this library.

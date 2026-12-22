@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Depth Tracker Training</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1b2130; --muted: #6a7284; --grid: #e3e6eb; --border: #e0e3e9;
+    --c1: #2f6fdb; --c2: #d9534f; --c3: #2e9d6a; --c4: #b07a12; --c5: #8a63d2; --good: #2e9d6a; --bad: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111419; --card: #1a1e26; --text: #e6e9ef; --muted: #8b93a5; --grid: #2a303b; --border: #29303b;
+      --c1: #6aa2ff; --c2: #ff7b72; --c3: #4cc38a; --c4: #e0b04a; --c5: #b69cff; --good: #4cc38a; --bad: #ff7b72; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 6px; }
+  h1 { font-size: 18px; margin: 0; }
+  #status { color: var(--muted); }
+  .stale { color: var(--bad); font-weight: 600; }
+  .bar { height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; margin: 6px 0 14px; }
+  .bar > div { height: 100%; background: var(--c1); width: 0; transition: width .5s; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .tile .k { color: var(--muted); font-size: 12px; }
+  .tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .d { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .up { color: var(--bad); } .down { color: var(--good); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .card h2 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+  .legend { font-size: 12px; color: var(--muted); margin-bottom: 4px; min-height: 16px; }
+  .legend span { margin-right: 10px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  canvas { width: 100%; height: 170px; display: block; }
+  img { width: 100%; border-radius: 6px; display: block; background: #000; }
+  .cap { color: var(--muted); font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Depth tracker training</h1><div id="status">waiting for dash/metrics.json…</div></header>
+  <div class="bar"><div id="prog"></div></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="charts">
+    <div class="card"><h2>Real people, ALL frames: joint error vs Azure (mm)</h2><div class="legend" id="lg-hon"></div><canvas id="ch-hon"></canvas>
+      <div class="cap">Held-out UNIPD subjects 1–2 (10 clips, 15 fps), every frame with suit data, 12 joints aligned per frame. Scored on the CPU after each checkpoint.</div></div>
+    <div class="card"><h2>Wrong lifted foot (% of frames with one foot up)</h2><div class="legend" id="lg-wf"></div><canvas id="ch-wf"></canvas>
+      <div class="cap">The model's higher foot is the other foot (left/right mix-up or leg not lifted). Solid = ours, dashed = Azure.</div></div>
+    <div class="card"><h2>EgoBody held-out people: joint error (mm)</h2><div class="legend" id="lg-ego"></div><canvas id="ch-ego"></canvas>
+      <div class="cap">People S24 S25 S31–S34 (never trained on), two per frame, all cameras, every frame (35,436 frames), scored every 2,000 steps. 12 joints = aligned per person as UNIPD; core = all joints, pelvis-aligned only. Dashed = the app model before this run; Azure = Body Tracking SDK on the same frames (made-up IR, as EgoBody has none).</div></div>
+    <div class="card"><h2>EgoBody held-out people: detection</h2><div class="legend" id="lg-egod"></div><canvas id="ch-egod"></canvas>
+      <div class="cap">Missed people (% of people present) and false people per 100 frames. Dashed = the app model before this run.</div></div>
+    <div class="card"><h2>Real world vs Azure (UNIPD, reliable-truth frames only)</h2><div class="legend" id="lg-real"></div><canvas id="ch-real"></canvas></div>
+    <div class="card"><h2>Real held-out takes vs Azure (UNIPD subjects 3–4)</h2><div class="legend" id="lg-p34"></div><canvas id="ch-p34"></canvas></div>
+    <div class="card"><h2>Real training frames: fit to the suit (mm)</h2><div class="legend" id="lg-rfit"></div><canvas id="ch-rfit"></canvas></div>
+    <div class="card"><h2>Simulated held-out: joint error (mm)</h2><div class="legend" id="lg-err"></div><canvas id="ch-err"></canvas></div>
+    <div class="card"><h2>Legs &amp; jumps: leg joint error (mm)</h2><div class="legend" id="lg-leg"></div><canvas id="ch-leg"></canvas></div>
+    <div class="card"><h2>Mid-air feet: position error (mm)</h2><div class="legend" id="lg-feet"></div><canvas id="ch-feet"></canvas></div>
+    <div class="card"><h2>Bone length vs truth (%)</h2><div class="legend" id="lg-bone"></div><canvas id="ch-bone"></canvas></div>
+    <div class="card"><h2>Detection</h2><div class="legend" id="lg-det"></div><canvas id="ch-det"></canvas></div>
+    <div class="card"><h2>Real-data checks</h2><div class="legend" id="lg-chk"></div><canvas id="ch-chk"></canvas></div>
+    <div class="card"><h2>Training loss &amp; learning rate</h2><div class="legend" id="lg-loss"></div><canvas id="ch-loss"></canvas></div>
+  </div>
+    <div class="card" style="margin-bottom:12px">
+    <h2>Joint pairs: error and change since the previous checkpoint (mm)</h2>
+    <div id="pairs" style="overflow-x:auto"></div>
+    <div class="cap">Left and right averaged. ▼ green = error went down (better), ▲ red = went up. Real columns: 12 suit joints, all frames, aligned per frame; Azure fixed (recorded live, real IR). Simulated: exact truth, all people, pelvis-aligned.</div>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <h2>Target poses from every side: held-out subjects 1–2, all 5 cameras (mm)</h2>
+    <div id="angles" style="overflow-x:auto"></div>
+    <div class="cap">Every frame with suit data (5 fps), 12 suit joints aligned per frame; rows = motion, columns = which way the person faces the camera. Bold = ours, ▼▲ = change since the previous checkpoint, grey = Azure (recorded live with real IR). Wrong foot = share of one-foot-up frames where the other foot is raised.</div>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <h2>Per-joint error, worst first (latest checkpoint)</h2>
+    <div class="controls" style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 8px;font-size:13px">
+      <select id="pj-set">
+        <option value="real-all">Real people (subjects 1–2), all frames — ours vs Azure</option>
+        <option value="real-jog">Real people, jogging only — ours vs Azure</option>
+        <option value="ego">EgoBody held-out people — ours vs the app model before this run (12 joints aligned)</option>
+        <option value="ego-azure">EgoBody held-out people — ours vs Azure (12 joints aligned)</option>
+        <option value="ego-core">EgoBody held-out people — every joint, visible / hidden by the sensor (pelvis-aligned)</option>
+        <option value="real34-all">Real held-out takes (subjects 3–4) — ours vs Azure</option>
+        <option value="sim-everyday">Simulated everyday frames — all 30 joints (visible / hidden)</option>
+        <option value="sim-legs">Simulated legs test (mid-air / raised) — all 30 joints</option>
+      </select>
+    </div>
+    <div id="pj" style="font-size:12px"></div>
+    <div class="cap">Real: 12 joints aligned per frame together (the suit defines only these 12 like we do). Simulated: exact truth, pelvis-aligned.</div>
+  </div>
+<div class="card">
+    <h2>Examples (new frames every update)</h2>
+    <img id="preview" alt="Model on six fixed frames">
+    <div class="cap">Green = truth, red = model; model joints coloured by error: green &lt; 50 mm, yellow &lt; 100 mm, red ≥ 100 mm. Right of each frame: side view (depth vs height).</div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <h2>3D viewer</h2>
+    <iframe src="viewer3d.html?v=clips5" title="3D skeleton viewer" style="width:100%;height:min(82vh,860px);border:0;border-radius:8px;display:block" loading="lazy"></iframe>
+  </div>
+</main>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (v, d = 1) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(d);
+
+function chart(id, lgId, series, opts = {}) {
+  const cv = document.getElementById(id), dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  document.getElementById(lgId).innerHTML = series.filter(s => !s.nolegend).map(s =>
+    `<span><i style="background:${s.color};${s.dash ? "opacity:.6" : ""}"></i>${s.name}${s.last != null && isFinite(s.last) ? ": " + fmt(s.last, s.dp ?? 0) : ""}</span>`).join("");
+  const pts = series.flatMap(s => s.pts.filter(p => p[1] != null && isFinite(p[1])));
+  if (!pts.length) return;
+  const L = 40, R = 8, T = 6, B = 18;
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  let ys = pts.map(p => opts.log ? Math.log10(Math.max(p[1], 1e-9)) : p[1]);
+  let y0 = opts.min ?? Math.min(...ys), y1 = opts.max ?? Math.max(...ys);
+  if (opts.clip) { const s = [...ys].sort((a, b) => a - b); y1 = Math.min(y1, s[Math.floor(s.length * 0.97)] * 1.05); }
+  if (y1 - y0 < 1e-9) { y1 += 1; y0 -= 1; }
+  if (x1 === x0) x1 = x0 + 1;
+  const X = x => L + (x - x0) / (x1 - x0) * (w - L - R), Y = y => T + (1 - (y - y0) / (y1 - y0)) * (h - T - B);
+  g.font = "11px system-ui"; g.fillStyle = css("--muted"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const yv = y0 + (y1 - y0) * i / 4, yy = Y(yv);
+    g.beginPath(); g.moveTo(L, yy); g.lineTo(w - R, yy); g.stroke();
+    g.fillText(opts.log ? (10 ** yv).toExponential(0) : fmt(yv, opts.dp ?? 0), 2, yy + 4);
+  }
+  g.fillText(x0, L, h - 4); const xl = String(x1); g.fillText(xl, w - R - g.measureText(xl).width, h - 4);
+  g.save(); g.beginPath(); g.rect(L, T, w - L - R, h - T - B); g.clip();
+  for (const s of series) {
+    const p = s.pts.filter(q => q[1] != null && isFinite(q[1])).map(q => [X(q[0]), Y(opts.log ? Math.log10(Math.max(q[1], 1e-9)) : q[1])]);
+    g.strokeStyle = g.fillStyle = s.color;
+    if (s.dots) { for (const [a, b] of p) { g.beginPath(); g.arc(a, b, 3.5, 0, 7); g.fill(); } continue; }
+    g.setLineDash(s.dash ? [5, 4] : []); g.lineWidth = s.dash ? 1.2 : 1.8; g.globalAlpha = s.dash ? 0.7 : 1;
+    g.beginPath(); p.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); g.globalAlpha = 1;
+  }
+  g.setLineDash([]); g.restore();
+}
+
+const tile = (k, v, d = "") => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+const delta = (now, ref, unit = " mm") => (now == null || ref == null || !isFinite(now) || !isFinite(ref)) ? "" :
+  `<span class="${now <= ref ? "down" : "up"}">${now <= ref ? "▼" : "▲"} ${fmt(Math.abs(now - ref), 0)}${unit}</span> vs before`;
+const hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+const avg = (rows, k, n = 5) => { const v = rows.slice(-n).map(r => r[k]).filter(x => x != null && isFinite(x)); return v.length ? v.reduce((a, b) => a + b) / v.length : null; };
+let lastStep = -1;
+
+const PAIRS = [["Hips", [9, 10]], ["Knees", [11, 12]], ["Ankles", [13, 14]], ["Heels", [17, 20]], ["Big toes", [15, 18]],
+  ["Small toes", [16, 19]], ["Shoulders", [5, 6]], ["Acromions", [27, 28]], ["Elbows", [7, 8]], ["Olecranons", [23, 24]],
+  ["Cubital", [25, 26]], ["Wrists (hands)", [22, 21]], ["Neck", [29]], ["Nose", [0]], ["Eyes", [1, 2]], ["Ears", [3, 4]]];
+const SUIT = { 9: 0, 10: 1, 11: 2, 12: 3, 13: 4, 14: 5, 5: 6, 6: 7, 7: 8, 8: 9, 22: 10, 21: 11 };  // our joint -> suit slot
+function pairsTable() {
+  const el = document.getElementById("pairs"); if (!HON || !HON.history || !HON.history.length) { el.textContent = "waiting for the first scored checkpoint…"; return; }
+  const H = HON.history, h = H.at(-1), h0 = H.length > 1 ? H.at(-2) : null, A = HON.azure;
+  const avg = xs => { const v = xs.filter(x => x != null && isFinite(x)); return v.length ? v.reduce((p, q) => p + q) / v.length : null; };
+  const real = (hh, set, mo, js) => hh && js.every(j => j in SUIT) ? avg(js.map(j => hh[set][mo].joints[SUIT[j]])) : null;
+  const sim = (hh, k, js) => hh && hh.sim_joints && hh.sim_joints[k] ? avg(js.map(j => hh.sim_joints[k].all[j])) : null;
+  const cols = [["Real people, all frames", (hh, js) => real(hh, "subj12", "all", js), (js) => real(A, "subj12", "all", js)],
+    ["Real people, jogging", (hh, js) => real(hh, "subj12", "jog", js), (js) => real(A, "subj12", "jog", js)],
+    ["Real held-out takes", (hh, js) => real(hh, "subj34", "all", js), (js) => real(A, "subj34", "all", js)],
+    ["Sim everyday", (hh, js) => sim(hh, "everyday", js), null], ["Sim legs test", (hh, js) => sim(hh, "legs test", js), null]];
+  const cell = (now, prev, az) => {
+    if (now == null) return `<td style="color:var(--muted);text-align:center">–</td>`;
+    let d = "";
+    if (prev != null) { const c = now - prev; d = Math.abs(c) < 0.5 ? `<span style="color:var(--muted)"> ±0</span>` :
+      `<span class="${c < 0 ? "down" : "up"}"> ${c < 0 ? "▼" : "▲"}${fmt(Math.abs(c), 0)}</span>`; }
+    const z = az != null ? `<div style="color:var(--muted);font-size:11px">Azure ${fmt(az, 0)}</div>` : "";
+    return `<td style="text-align:right;padding:4px 10px;white-space:nowrap"><b>${fmt(now, 0)}</b>${d}${z}</td>`;
+  };
+  el.innerHTML = `<table style="border-collapse:collapse;font-size:13px;min-width:640px"><tr style="color:var(--muted);font-size:12px"><td>Joint pair</td>${cols.map(c => `<td style="text-align:right;padding:4px 10px">${c[0]}</td>`).join("")}</tr>` +
+    PAIRS.map(([n, js]) => `<tr style="border-top:1px solid var(--grid)"><td style="padding:4px 10px 4px 0">${n}</td>${cols.map(([_, f, fa]) => cell(f(h, js), f(h0, js), fa ? fa(js) : null)).join("")}</tr>`).join("") +
+    `</table><div class="cap">Checkpoint ${h.step.toLocaleString()}${h0 ? `, compared with ${h0.step.toLocaleString()}` : " (first scored checkpoint: no change yet)"}.</div>`;
+}
+function anglesTable() {
+  const el = document.getElementById("angles");
+  const H = HON && HON.history ? HON.history.filter(h => h.subj12_angles) : [];
+  if (!H.length) { el.textContent = "waiting for the first scored checkpoint…"; return; }
+  const h = H.at(-1).subj12_angles, h0 = H.length > 1 ? H.at(-2).subj12_angles : null, A = HON.azure.subj12_angles || {};
+  const key = (mo, f) => mo === "all" ? (f === "all" ? "all" : "facing " + f) : (f === "all" ? mo : `${mo} facing ${f}`);
+  const cell = (k, what = "err12") => {
+    const o = h[k], p = h0 && h0[k], z = A[k];
+    if (!o || o[what] == null) return `<td style="color:var(--muted);text-align:center">–</td>`;
+    const pct = what === "wrong_foot", f = v => pct ? fmt(100 * v, 0) + "%" : fmt(v, 0);
+    let d = "";
+    if (p && p[what] != null) { const c = (o[what] - p[what]) * (pct ? 100 : 1); d = Math.abs(c) < 0.5 ? `<span style="color:var(--muted)"> ±0</span>` :
+      `<span class="${c < 0 ? "down" : "up"}"> ${c < 0 ? "▼" : "▲"}${fmt(Math.abs(c), 0)}</span>`; }
+    const az = z && z[what] != null ? `<div style="color:var(--muted);font-size:11px">Azure ${f(z[what])} · n ${o.n}</div>` : "";
+    return `<td style="text-align:right;padding:4px 10px;white-space:nowrap"><b>${f(o[what])}</b>${d}${az}</td>`;
+  };
+  const F = ["all", "toward", "side", "away"], M = ["all", "bend", "point", "squat", "jog", "throw", "walk", "wave", "sit", "jump"];
+  el.innerHTML = `<table style="border-collapse:collapse;font-size:13px;min-width:640px"><tr style="color:var(--muted);font-size:12px"><td>Motion</td>${F.map(f => `<td style="text-align:right;padding:4px 10px">${f === "all" ? "all directions" : "facing " + f}</td>`).join("")}</tr>` +
+    M.filter(mo => h[mo] || mo === "all").map(mo => `<tr style="border-top:1px solid var(--grid)"><td style="padding:4px 10px 4px 0">${mo}</td>${F.map(f => cell(key(mo, f))).join("")}</tr>`).join("") +
+    `<tr style="border-top:1px solid var(--grid)"><td style="padding:4px 10px 4px 0">wrong foot (jog)</td>${F.map(f => cell(key("jog", f), "wrong_foot")).join("")}</tr>` +
+    `</table><div class="cap">Checkpoint ${H.at(-1).step.toLocaleString()}${h0 ? `, compared with ${H.at(-2).step.toLocaleString()}` : ""}.</div>`;
+}
+function perJoint() {
+  const el = document.getElementById("pj"); if (!HON || !HON.history || !HON.history.length) { el.textContent = "waiting for the first scored checkpoint…"; return; }
+  const h = HON.history.at(-1), v = document.getElementById("pj-set").value, A = HON.azure;
+  let rows = [], two = true;
+  if (v.startsWith("ego")) {
+    const he = egoHist().at(-1), eg = he && he.egobody_test;
+    if (!eg) { el.textContent = "waiting for the first EgoBody scoring (every 2,000 steps)…"; return; }
+    const B = EGO && EGO.baseline, Z = EGO && EGO.azure && EGO.azure.def_fixed;
+    if (v === "ego-core") {
+      rows = Object.entries(eg.per_joint).map(([n, r]) => ({ n, a: r.visible, b: r.hidden, all: r.all })); var la = "visible", lb = "hidden";
+    } else if (v === "ego-azure") {
+      if (!Z) { el.textContent = "Azure on EgoBody is still running…"; return; }
+      rows = Object.keys(eg.j12).map(n => ({ n, a: eg.j12[n], b: Z.j12[n] })); var la = "ours", lb = "Azure";
+    } else {
+      rows = Object.keys(eg.j12).map(n => ({ n, a: eg.j12[n], b: B ? B.j12[n] : null })); var la = "ours", lb = "before";
+    }
+    var note = `step ${he.step.toLocaleString()}`;
+  } else if (v.startsWith("real")) {
+    const set = v.startsWith("real34") ? "subj34" : "subj12", mo = v.endsWith("jog") ? "jog" : "all";
+    const o = h[set][mo].joints, z = A[set][mo].joints;
+    rows = HON.suit_names.map((n, i) => ({ n, a: o[i], b: z[i] })); var la = "ours", lb = "Azure";
+  } else {
+    const S = h.sim_joints[v === "sim-legs" ? "legs test" : "everyday"];
+    rows = HON.joint_names.map((n, i) => ({ n, a: S.visible[i], b: S.hidden[i], all: S.all[i] })); var la = "visible", lb = "hidden";
+  }
+  rows.sort((p, q) => (q.all ?? q.a ?? 0) - (p.all ?? p.a ?? 0));
+  const mx = Math.max(...rows.flatMap(r => [r.a ?? 0, r.b ?? 0]));
+  const bar = (x, c) => x == null ? "" : `<div style="height:7px;width:${100 * x / mx}%;background:${c};border-radius:2px"></div>`;
+  el.innerHTML = `<table style="width:100%;border-collapse:collapse"><tr style="color:var(--muted)"><td style="width:110px">joint</td><td style="width:60px;text-align:right">${la}</td><td style="width:60px;text-align:right">${lb}</td><td></td></tr>` +
+    rows.map(r => `<tr><td>${r.n}</td><td style="text-align:right">${fmt(r.a, 0)}</td><td style="text-align:right;color:var(--muted)">${fmt(r.b, 0)}</td><td style="padding:3px 6px">${bar(r.a, css("--c1"))}${bar(r.b, v.startsWith("real") || (v.startsWith("ego") && v !== "ego-core") ? css("--c2") : css("--c4"))}</td></tr>`).join("") + "</table>" +
+    (typeof note !== "undefined" ? `<div class="cap">EgoBody scores from checkpoint ${note}.</div>` : "");
+}
+document.addEventListener("change", e => { if (e.target.id === "pj-set") perJoint(); });
+let HON = null, EGO = null;
+function egoHist() {  // EgoBody scores from the scoring loop plus any scored separately (dash/egobody_ref.json "extra")
+  const H = ((HON && HON.history) || []).filter(h => h.egobody_test), X = (EGO && EGO.extra) || [];
+  const seen = new Set(H.map(h => h.step));
+  return [...H, ...X.filter(x => !seen.has(x.step))].sort((a, b) => a.step - b.step);
+}
+async function honest() {
+  try { HON = await (await fetch("dash/honest.json?t=" + Date.now(), { cache: "no-store" })).json(); } catch (e) { HON = null; }
+  try { EGO = await (await fetch("dash/egobody_ref.json?t=" + Date.now(), { cache: "no-store" })).json(); } catch (e) { EGO = null; }
+  perJoint(); pairsTable(); anglesTable();
+}
+honest(); setInterval(honest, 30000);
+
+async function tick() {
+  let d;
+  try { d = await (await fetch("dash/metrics.json?t=" + Date.now(), { cache: "no-store" })).json(); }
+  catch (e) { document.getElementById("status").textContent = "no data yet"; return; }
+  const age = Date.now() / 1000 - d.updated, left = (d.total - d.step) * d.sec_per_step;
+  const ev = (d.events || []).at(-1);
+  document.getElementById("status").innerHTML = `step ${d.step.toLocaleString()} / ${d.total.toLocaleString()} · ${fmt(d.sec_per_step, 2)} s/step · ${hms(left)} left` +
+    (ev ? ` · ${ev.label}` : "") + (age > 600 ? ` · <span class="stale">no update for ${hms(age)}</span>` : "");
+  document.getElementById("prog").style.width = (100 * d.step / d.total) + "%";
+  const Q = d.quick, F = d.full, q = Q.at(-1) || {}, f = F.at(-1) || {}, lb = d.leg_base || {}, f0 = d.full_base || {};
+  const realF = F.filter(r => r.unipd_err != null);
+  const rl = realF.at(-1) || {};
+  const p34 = F.filter(r => r.p34_err != null), pl = p34.at(-1) || {};
+  const HH = (HON && HON.history) || [], hh = HH.at(-1), AZ = HON && HON.azure;
+  const g = (h, set, mo, k) => h && h[set] && h[set][mo] ? h[set][mo][k] : null;
+  const pct = v => v == null ? "–" : fmt(v * 100, 0) + "%";
+  const EH = egoHist(), eh = EH.at(-1), EB = (EGO && EGO.baseline) || {}, EZ = EGO && EGO.azure;
+  document.getElementById("tiles").innerHTML =
+    tile("Real people, all frames", hh ? fmt(g(hh, "subj12", "all", "err12"), 0) + " mm" : "–",
+      AZ ? `Azure ${fmt(g(AZ, "subj12", "all", "err12"), 0)} mm · jog: ours ${fmt(g(hh, "subj12", "jog", "err12"), 0)} / Azure ${fmt(g(AZ, "subj12", "jog", "err12"), 0)}` : "scored after each checkpoint") +
+    tile("Wrong lifted foot", hh ? pct(g(hh, "subj12", "all", "wrong_foot")) : "–",
+      AZ ? `Azure ${pct(g(AZ, "subj12", "all", "wrong_foot"))} · jog: ours ${pct(g(hh, "subj12", "jog", "wrong_foot"))} / Azure ${pct(g(AZ, "subj12", "jog", "wrong_foot"))}` : "") +
+    tile("Real, reliable-truth frames", rl.unipd_err != null ? fmt(rl.unipd_err, 0) + " mm" : "–", rl.unipd_azure != null ? `Azure ${fmt(rl.unipd_azure, 0)} mm · found ${fmt((rl.unipd_found ?? NaN) * 100, 0)}%` : "measured every 1,000 steps") +
+    tile("Held-out takes (subj. 3–4)", pl.p34_err != null ? fmt(pl.p34_err, 0) + " mm" : "–", pl.p34_azure != null ? `Azure ${fmt(pl.p34_azure, 0)} mm · every 1,000 steps` : "measured every 1,000 steps") +
+    tile("EgoBody, 2 people", eh ? fmt(eh.egobody_test.err12, 0) + " mm" : "–",
+      eh ? `before ${fmt(EB.err12, 0)} mm` + (EZ ? ` · Azure ${fmt(EZ.def_fixed.err12, 0)} mm` : " · Azure: running") + ` · step ${eh.step.toLocaleString()}` : "scored every 2,000 steps") +
+    tile("EgoBody people", eh ? fmt(eh.egobody_test.found * 100, 1) + "% found" : "–",
+      eh ? `false ${fmt(eh.egobody_test.false_per_frame, 3)}/frame · before ${fmt(EB.found * 100, 1)}%, ${fmt(EB.false_per_frame, 2)}/frame` +
+        (EZ ? ` · Azure ${fmt(EZ.found * 100, 1)}%, ${fmt(EZ.false_per_frame, 3)}/frame` : "") : "") +
+    tile("Mid-air legs", fmt(avg(Q, "leg_air"), 0) + " mm", delta(avg(Q, "leg_air"), lb.leg_air)) +
+    tile("Raised legs", fmt(avg(Q, "leg_raised"), 0) + " mm", delta(avg(Q, "leg_raised"), lb.leg_raised)) +
+    tile("All joints (sim)", fmt(f.mpjpe ?? avg(Q, "mpjpe"), 0) + " mm", delta(f.mpjpe ?? avg(Q, "mpjpe"), f0.mpjpe)) +
+    tile("Visible joints (sim)", fmt(f.mpjpe_vis ?? avg(Q, "mpjpe_vis"), 0) + " mm", delta(f.mpjpe_vis ?? avg(Q, "mpjpe_vis"), f0.mpjpe_vis)) +
+    tile("Children (sim)", fmt(f.mpjpe_child ?? avg(Q, "mpjpe_child"), 0) + " mm", delta(f.mpjpe_child ?? avg(Q, "mpjpe_child"), f0.mpjpe_child)) +
+    tile("Detection", `${fmt(avg(Q, "prec"), 2)} / ${fmt(avg(Q, "rec"), 2)}`, `precision / recall · false people (empty room) ${fmt(q.real_fp_bg, 1)}`);
+  const P = k => Q.map(r => [r.step, r[k]]), Fp = k => F.map(r => [r.step, r[k]]);
+  const xs = Q.length ? [Q[0].step, d.step] : [0, 1];
+  const ref = (v, name, color) => ({ name, color, dash: true, nolegend: !name || v == null, pts: v == null ? [] : [[xs[0], v], [xs[1], v]], last: v });
+  const c1 = css("--c1"), c2 = css("--c2"), c3 = css("--c3"), c4 = css("--c4"), c5 = css("--c5");
+  if (HH.length) {
+    const hs = (set, mo, k) => HH.map(h => [h.step, g(h, set, mo, k)]);
+    const az = (set, mo, k, name, color) => ({ name, color, dash: true, pts: [[HH[0].step, g(AZ, set, mo, k)], [d.step, g(AZ, set, mo, k)]], last: g(AZ, set, mo, k) });
+    chart("ch-hon", "lg-hon", [{ name: "ours: all", color: c1, pts: hs("subj12", "all", "err12"), last: g(hh, "subj12", "all", "err12") },
+      { name: "ours: jog", color: c4, pts: hs("subj12", "jog", "err12"), last: g(hh, "subj12", "jog", "err12") },
+      { name: "ours: legs", color: c5, pts: hs("subj12", "all", "legs"), last: g(hh, "subj12", "all", "legs") },
+      { name: "", color: c1, pts: hs("subj12", "all", "err12"), dots: true, nolegend: true },
+      az("subj12", "all", "err12", "Azure: all", c1), az("subj12", "jog", "err12", "Azure: jog", c4), az("subj12", "all", "legs", "Azure: legs", c5)], { min: 0 });
+    const hp = (set, mo) => HH.map(h => [h.step, g(h, set, mo, "wrong_foot") * 100]);
+    const ap = (set, mo, name, color) => ({ name, color, dash: true, pts: [[HH[0].step, g(AZ, set, mo, "wrong_foot") * 100], [d.step, g(AZ, set, mo, "wrong_foot") * 100]], last: g(AZ, set, mo, "wrong_foot") * 100 });
+    chart("ch-wf", "lg-wf", [{ name: "ours: all", color: c1, pts: hp("subj12", "all"), last: g(hh, "subj12", "all", "wrong_foot") * 100 },
+      { name: "ours: jog", color: c4, pts: hp("subj12", "jog"), last: g(hh, "subj12", "jog", "wrong_foot") * 100 },
+      { name: "ours: walk", color: c3, pts: hp("subj12", "walk"), last: g(hh, "subj12", "walk", "wrong_foot") * 100 },
+      { name: "", color: c1, pts: hp("subj12", "all"), dots: true, nolegend: true },
+      ap("subj12", "all", "Azure: all", c1), ap("subj12", "jog", "Azure: jog", c4), ap("subj12", "walk", "Azure: walk", c3)], { min: 0 });
+  }
+  if (EH.length) {
+    const ex = [HH[0].step, d.step];
+    const es = k => [[0, EB[k]], ...EH.map(h => [h.step, h.egobody_test[k]])];
+    const flat = (v, name, color) => ({ name, color, dash: true, nolegend: v == null, pts: v == null ? [] : [[0, v], [ex[1], v]], last: v });
+    chart("ch-ego", "lg-ego", [{ name: "ours: 12 joints", color: c1, pts: es("err12"), last: eh.egobody_test.err12 },
+      { name: "ours: core joints", color: c3, pts: es("core_pelvis_aligned"), last: eh.egobody_test.core_pelvis_aligned },
+      { name: "ours: pelvis position", color: c5, pts: es("pelvis_pos"), last: eh.egobody_test.pelvis_pos },
+      { name: "", color: c1, pts: es("err12"), dots: true, nolegend: true },
+      flat(EB.err12, "before: 12 joints", c1), flat(EB.core_pelvis_aligned, "before: core", c3),
+      flat(EZ && EZ.def_fixed.err12, "Azure: 12 joints", c2)], { min: 0 });
+    const miss = [[0, (1 - EB.found) * 100], ...EH.map(h => [h.step, (1 - h.egobody_test.found) * 100])];
+    const fp = [[0, EB.false_per_frame * 100], ...EH.map(h => [h.step, h.egobody_test.false_per_frame * 100])];
+    chart("ch-egod", "lg-egod", [{ name: "missed people %", color: c1, pts: miss, last: miss.at(-1)[1], dp: 1 },
+      { name: "false people / 100 frames", color: c2, pts: fp, last: fp.at(-1)[1], dp: 1 },
+      { name: "", color: c2, pts: fp, dots: true, nolegend: true },
+      flat(EZ && (1 - EZ.found) * 100, "Azure: missed %", c1), flat(EZ && EZ.false_per_frame * 100, "Azure: false / 100", c2)], { min: 0 });
+  }
+  chart("ch-real", "lg-real", [{ name: "ours", color: c1, pts: Fp("unipd_err"), last: rl.unipd_err },
+    { name: "ours (points)", color: c1, pts: Fp("unipd_err"), dots: true, nolegend: true },
+    ref(rl.unipd_azure, "Azure", c2)], { min: 0 });
+  chart("ch-p34", "lg-p34", [{ name: "ours", color: c1, pts: Fp("p34_err"), last: pl.p34_err },
+    { name: "ours (points)", color: c1, pts: Fp("p34_err"), dots: true, nolegend: true },
+    { name: "jump take (ours)", color: c4, pts: F.map(r => [r.step, r.p34_sbj04_jump1]), last: pl.p34_sbj04_jump1 },
+    ref(pl.p34_azure, "Azure", c2)], { min: 0 });
+  const tr = d.train.filter(r => r.real_fit != null);
+  chart("ch-rfit", "lg-rfit", [{ name: "real frames (training batches, 12 suit joints)", color: c1, pts: tr.map(r => [r.step, r.real_fit]), last: (tr.at(-1) || {}).real_fit }], { min: 0, clip: true });
+  chart("ch-err", "lg-err", [{ name: "all", color: c1, pts: P("mpjpe"), last: q.mpjpe }, { name: "visible", color: c3, pts: P("mpjpe_vis"), last: q.mpjpe_vis },
+    { name: "hidden", color: c2, pts: P("mpjpe_hid"), last: q.mpjpe_hid }, { name: "children", color: c4, pts: P("mpjpe_child"), last: q.mpjpe_child },
+    { name: "all (full)", color: c1, pts: Fp("mpjpe"), dots: true, nolegend: true }, ref(f0.mpjpe, "before", c1)], { min: 0, clip: true });
+  chart("ch-leg", "lg-leg", [{ name: "mid-air", color: c2, pts: P("leg_air"), last: q.leg_air }, { name: "raised", color: c4, pts: P("leg_raised"), last: q.leg_raised },
+    { name: "on floor", color: c3, pts: P("leg_floor"), last: q.leg_floor }, ref(lb.leg_air, "before", c2), ref(lb.leg_raised, "", c4), ref(lb.leg_floor, "", c3)], { min: 0 });
+  chart("ch-feet", "lg-feet", [{ name: "mid-air", color: c2, pts: P("feet_air"), last: q.feet_air }, { name: "raised", color: c4, pts: P("feet_raised"), last: q.feet_raised },
+    ref(lb.feet_air, "before", c2)], { min: 0 });
+  chart("ch-bone", "lg-bone", [{ name: "shins", color: c1, pts: P("leg_shin"), last: q.leg_shin, dp: 1 }, { name: "thighs", color: c5, pts: P("leg_thigh"), last: q.leg_thigh, dp: 1 },
+    { name: "exact", color: css("--muted"), dash: true, pts: [[xs[0], 0], [xs[1], 0]] }], { dp: 0 });
+  chart("ch-det", "lg-det", [{ name: "precision", color: c1, pts: P("prec"), last: q.prec, dp: 2 }, { name: "recall", color: c3, pts: P("rec"), last: q.rec, dp: 2 },
+    { name: "L/R swaps %", color: c2, pts: Q.map(r => [r.step, r.swap / 100]), last: q.swap, dp: 1 }], { min: 0, max: 1, dp: 1 });
+  chart("ch-chk", "lg-chk", [{ name: "false people / frame", color: c2, pts: P("real_fp_bg"), last: q.real_fp_bg, dp: 1 },
+    { name: "HA4M: mm from Azure SDK / 100", color: c1, pts: Q.map(r => [r.step, r.ha4m_err != null ? r.ha4m_err / 100 : null]), last: q.ha4m_err }], { min: 0 });
+  chart("ch-loss", "lg-loss", [{ name: "loss", color: c4, pts: d.train.map(r => [r.step, r.loss]), last: (d.train.at(-1) || {}).loss, dp: 2 },
+    { name: "learning rate ×10⁴", color: c5, pts: d.train.map(r => [r.step, r.lr * 1e4]), last: (d.train.at(-1) || {}).lr * 1e4, dp: 2 }], { log: true });
+  if (d.step !== lastStep) { document.getElementById("preview").src = "dash/preview.jpg?s=" + d.step; lastStep = d.step; }
+}
+tick(); setInterval(tick, 5000);
+window.addEventListener("resize", () => { lastStep = -1; tick(); });
+</script>
+</body>
+</html>

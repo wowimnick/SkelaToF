@@ -1,0 +1,1 @@
+v2.0.12 from https://github.com/orbbec/OrbbecSDK-K4A-Wrapper/releases/tag/v2.0.12 (OrbbecSDK_K4A_Wrapper_v2.0.12_windows_202605090937.zip, sha256 b476d989bf2954f1b33e2cdb9e21c0f9e8ba483c5e407fb4f3b6caf17d88ad46)

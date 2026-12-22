@@ -1,0 +1,13 @@
+SkelaToF includes the following third-party software, each under its own license:
+
+- Python 3.11 (Python Software Foundation License; runtime\LICENSE_PYTHON.txt)
+- PyTorch 2.11 (BSD-3-Clause; runtime\Lib\site-packages\torch-*.dist-info)
+- NVIDIA CUDA 12.8 runtime libraries, cuBLAS, cuFFT, cuSOLVER, cuSPARSE, cuRAND, NVRTC, nvJitLink and cuDNN loader
+  (NVIDIA CUDA Toolkit EULA, redistributable components), shipped inside the PyTorch package
+- NVIDIA TensorRT 11.5 (NVIDIA TensorRT license, redistributable runtime; runtime\Lib\site-packages\tensorrt_cu12*)
+- NumPy, SciPy (BSD-3-Clause), OpenCV (Apache-2.0), cryptography (Apache-2.0 / BSD), cffi (MIT),
+  Intel oneMKL and OpenMP runtime (Intel Simplified Software License), and their dependencies; license files are in
+  each package's .dist-info folder under runtime\Lib\site-packages
+- Orbbec SDK K4A Wrapper 2.0.12 and Orbbec SDK v2 (MIT; license in sensor\Orbbec K4A wrapper license.txt), with the
+  depth engine it includes (Microsoft redistributable)
+- .NET 8 runtime (MIT) and Windows App SDK 1.8 (Microsoft Software License Terms)

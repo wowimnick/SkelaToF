@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="SkelaToF.Pages.CalibrationPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:SkelaToF.Controls"
+    Background="Transparent">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+      <Grid><!-- plain wrapper: ScrollViewer mis-centres width-capped content -->
+        <StackPanel Padding="36,28,36,36" MaxWidth="1200" Spacing="4">
+            <TextBlock Text="Calibration" Style="{StaticResource PageTitleStyle}" />
+            <c:CalibrationView Margin="0,0,0,8" />
+
+            <!-- step 1 -->
+            <Border Style="{StaticResource CardStyle}" Padding="20">
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top">
+                        <TextBlock Text="1" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontWeight="SemiBold" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel>
+                            <TextBlock Text="Floor and camera position" Style="{StaticResource SubtitleTextBlockStyle}" FontSize="18" />
+                            <TextBlock Text="Keep the area empty and make sure plenty of floor is visible, then press Detect. The floor turns green in the view above; 'forward' (blue arrow) runs along the floor in the direction the sensor looks." Style="{StaticResource SettingDescStyle}" />
+                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource CardStyle}" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="12">
+                                <StackPanel><TextBlock Text="Sensor height" Style="{StaticResource MetricLabelStyle}" /><TextBlock x:Name="HeightVal" Text="–" FontSize="22" FontWeight="SemiBold" /></StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource CardStyle}" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="12">
+                                <StackPanel><TextBlock Text="Tilt (down is negative)" Style="{StaticResource MetricLabelStyle}" /><TextBlock x:Name="PitchVal" Text="–" FontSize="22" FontWeight="SemiBold" /></StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource CardStyle}" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="12">
+                                <StackPanel><TextBlock Text="Sideways lean" Style="{StaticResource MetricLabelStyle}" /><TextBlock x:Name="RollVal" Text="–" FontSize="22" FontWeight="SemiBold" /></StackPanel>
+                            </Border>
+                            <Border Grid.Column="3" Style="{StaticResource CardStyle}" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="12">
+                                <StackPanel><TextBlock Text="Floor" Style="{StaticResource MetricLabelStyle}" /><TextBlock x:Name="FloorSrc" Text="–" FontSize="22" FontWeight="SemiBold" /></StackPanel>
+                            </Border>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Style="{StaticResource AccentButtonStyle}" Click="Detect_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE81D;" FontSize="14" /><TextBlock Text="Detect floor and save" /></StackPanel>
+                            </Button>
+                            <Button Content="Reset" Click="Reset_Click" />
+                            <CheckBox x:Name="AutoFloor" Content="Detect automatically when not calibrated" Margin="12,0,0,0" Click="Auto_Toggled" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <NumberBox x:Name="FloorShift" Header="Floor height correction (m)" SmallChange="0.05" Minimum="-2" Maximum="2" SpinButtonPlacementMode="Compact" Width="200" ValueChanged="FloorShift_Changed" />
+                            <TextBlock x:Name="FloorNote" VerticalAlignment="Bottom" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="620" Style="{StaticResource SettingDescStyle}"
+                                       Text="Only needed when the floor cannot be seen (for example hidden behind a table). Positive = the floor is lower than detected." />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- step 2 -->
+            <Border Style="{StaticResource CardStyle}" Padding="20" Margin="0,8,0,0">
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top">
+                        <TextBlock Text="2" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontWeight="SemiBold" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel>
+                            <TextBlock Text="Game origin" Style="{StaticResource SubtitleTextBlockStyle}" FontSize="18" />
+                            <TextBlock Text="Where the game's (0, 0, 0) is and which way it faces. By default it is the floor point right below the sensor. Move it, for example, to the middle of the trampoline. The arrows in the view follow your changes." Style="{StaticResource SettingDescStyle}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <NumberBox x:Name="OffX" Header="Move right (m)" SmallChange="0.1" LargeChange="0.5" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="Origin_Changed" />
+                            <NumberBox x:Name="OffZ" Header="Move forward (m)" SmallChange="0.1" LargeChange="0.5" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="Origin_Changed" />
+                            <NumberBox x:Name="OffY" Header="Raise (m)" SmallChange="0.05" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="Origin_Changed" />
+                            <NumberBox x:Name="Yaw" Header="Turn (°)" SmallChange="5" LargeChange="45" Minimum="-180" Maximum="180" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="Origin_Changed" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- step 3 -->
+            <Border Style="{StaticResource CardStyle}" Padding="20" Margin="0,8,0,0">
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top">
+                        <TextBlock Text="3" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontWeight="SemiBold" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <Grid>
+                            <StackPanel>
+                                <TextBlock Text="Play area" Style="{StaticResource SubtitleTextBlockStyle}" FontSize="18" />
+                                <TextBlock Text="Only people standing inside the yellow area are tracked, so spectators and people queueing are ignored. Distances are measured from the floor point below the sensor. You can also drag it in the live view above." Style="{StaticResource SettingDescStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="AreaOn" HorizontalAlignment="Right" VerticalAlignment="Top" OnContent="On" OffContent="Off" MinWidth="0" Toggled="Area_Changed" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <NumberBox x:Name="AreaMin" Header="Starts at (m)" SmallChange="0.1" Minimum="0" Maximum="8" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="AreaNum_Changed" />
+                            <NumberBox x:Name="AreaMax" Header="Ends at (m)" SmallChange="0.1" Minimum="0.5" Maximum="10" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="AreaNum_Changed" />
+                            <NumberBox x:Name="AreaW" Header="Width (m)" SmallChange="0.2" Minimum="0.6" Maximum="16" SpinButtonPlacementMode="Compact" Width="140" ValueChanged="AreaNum_Changed" />
+                            <NumberBox x:Name="AreaCx" Header="Shift sideways (m)" SmallChange="0.1" Minimum="-8" Maximum="8" SpinButtonPlacementMode="Compact" Width="160" ValueChanged="AreaNum_Changed" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- step 4 -->
+            <Border Style="{StaticResource CardStyle}" Padding="20" Margin="0,8,0,0">
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Top">
+                        <TextBlock Text="4" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" FontWeight="SemiBold" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <Grid>
+                            <StackPanel>
+                                <TextBlock Text="Empty-room background" Style="{StaticResource SubtitleTextBlockStyle}" FontSize="18" />
+                                <TextBlock x:Name="BgDesc" TextWrapping="Wrap" Style="{StaticResource SettingDescStyle}"
+                                           Text="A snapshot of the play area with nobody in it. The tracker compares every frame with it, so people stand out from the room and furniture is not mistaken for a person. Capture it again if the sensor or furniture is moved." />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="BgOn" HorizontalAlignment="Right" VerticalAlignment="Top" OnContent="On" OffContent="Off" MinWidth="0" Toggled="BgOn_Toggled" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="BgCapture" Style="{StaticResource AccentButtonStyle}" Click="BgCapture_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE722;" FontSize="14" />
+                                    <TextBlock x:Name="BgCaptureText" Text="Capture empty room" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BgClear" Content="Clear" Click="BgClear_Click" />
+                            <ProgressRing x:Name="BgBusy" IsActive="False" Width="20" Height="20" Margin="4,0,0,0" />
+                        </StackPanel>
+                        <TextBlock x:Name="BgStatus" Style="{StaticResource SettingDescStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SkelaToF 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  canvas { display: block; }
+  #hud { position: absolute; left: 12px; top: 10px; font-size: 12px; padding: 6px 10px; border-radius: 6px; pointer-events: none; backdrop-filter: blur(6px); }
+  body.dark #hud { color: #e6e6e6; background: rgba(32, 32, 36, .7); }
+  body.light #hud { color: #1a1a1a; background: rgba(255, 255, 255, .75); }
+  #msg { position: absolute; left: 0; right: 0; top: 45%; text-align: center; font-size: 15px; opacity: .75; pointer-events: none; }
+  body.dark #msg { color: #ddd; } body.light #msg { color: #333; }
+</style>
+</head>
+<body class="dark">
+<div id="hud">Waiting for frames…</div>
+<div id="msg"></div>
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script src="RoomEnvironment.js"></script>
+<script>
+"use strict";
+const SLOT = [0x4cc2ff, 0xff8c42, 0x6ccb5f, 0xe85d9a, 0xb78cff, 0xffd23f];
+const GREY = 0xa0a0a0;
+const THEMES = {
+  dark: { bg: 0x17181c, floorIn: "rgba(70,74,86,1)", floorOut: "rgba(23,24,28,1)", grid: 0x8a90a0, gridOp: 0.16, pc: [0.62, 0.7, 0.85] },
+  light: { bg: 0xeef0f3, floorIn: "rgba(255,255,255,1)", floorOut: "rgba(238,240,243,1)", grid: 0x707684, gridOp: 0.18, pc: [0.3, 0.36, 0.48] },
+};
+let theme = "dark";
+
+// ---------------------------------------------------------------------------------------------------------------- scene
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const world = new THREE.Group();  // engine coordinates are Unity's (left-handed): show them un-mirrored
+world.scale.x = -1;
+scene.add(world);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 100);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.1;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3530, 0.35));
+const key = new THREE.DirectionalLight(0xffffff, 1.6);
+key.position.set(3, 7, -2);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.radius = 6;
+key.shadow.bias = -0.0004;
+Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 25 });
+key.target.position.set(0, 0, 3);
+key.shadow.camera.updateProjectionMatrix();
+scene.add(key, key.target);
+const rim = new THREE.DirectionalLight(0x9fc4ff, 0.7);
+rim.position.set(-4, 3, 8);
+scene.add(rim);
+
+// floor: soft radial pad + faint grid, at the game's floor height
+const floorGroup = new THREE.Group();
+world.add(floorGroup);
+let floorTex = null;
+const floorMat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), floorMat);
+floorMesh.rotation.x = -Math.PI / 2;
+floorMesh.receiveShadow = true;
+floorGroup.add(floorMesh);
+let grid = null;
+function makeFloor() {
+  const t = THEMES[theme];
+  const c = document.createElement("canvas"); c.width = c.height = 1024;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(512, 512, 40, 512, 512, 512);
+  grd.addColorStop(0, t.floorIn); grd.addColorStop(0.55, t.floorIn); grd.addColorStop(1, t.floorOut);
+  g.fillStyle = grd; g.fillRect(0, 0, 1024, 1024);
+  if (floorTex) floorTex.dispose();
+  floorTex = new THREE.CanvasTexture(c); floorTex.encoding = THREE.sRGBEncoding;
+  floorMat.map = floorTex; floorMat.needsUpdate = true;
+  if (grid) floorGroup.remove(grid);
+  grid = new THREE.GridHelper(16, 32, t.grid, t.grid);
+  grid.material.transparent = true; grid.material.opacity = t.gridOp; grid.material.depthWrite = false;
+  grid.position.y = 0.002;
+  floorGroup.add(grid);
+  scene.background = new THREE.Color(t.bg);
+  scene.fog = new THREE.Fog(t.bg, 11, 22);
+}
+
+// world axes at the game origin + labels
+// labels keep a constant size on screen (scale = fraction of the view height / 2), so near ones are not huge
+function textSprite(text, color, scale = 0.026, bg = "rgba(20,20,24,0.78)") {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  const g = c.getContext("2d");
+  g.font = "600 58px Segoe UI";
+  const w = Math.min(500, g.measureText(text).width + 90);
+  g.fillStyle = bg;
+  roundRect(g, (512 - w) / 2, 14, w, 100, 48); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc((512 - w) / 2 + 46, 64, 18, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#ffffff"; g.textBaseline = "middle"; g.fillText(text, (512 - w) / 2 + 76, 67);
+  const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(scale * 4, scale, 1); s.renderOrder = 20;
+  return s;
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+
+const axes = new THREE.Group();
+{
+  const mk = (dir, col, len) => { const a = new THREE.ArrowHelper(dir, new THREE.Vector3(), len, col, 0.14, 0.07); a.line.material.linewidth = 2; return a; };
+  axes.add(mk(new THREE.Vector3(1, 0, 0), 0xff5a5a, 0.8), mk(new THREE.Vector3(0, 0, 1), 0x4c9dff, 1.0), mk(new THREE.Vector3(0, 1, 0), 0x5fd068, 0.5));
+  const lx = textSprite("X", "#ff5a5a", 0.022); lx.position.set(0.95, 0.06, 0); axes.add(lx);
+  const lz = textSprite("Forward", "#4c9dff", 0.022); lz.position.set(0, 0.06, 1.2); axes.add(lz);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.085, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; axes.add(ring);
+}
+world.add(axes);
+
+// play area
+const area = new THREE.Group();
+const areaFill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+const areaLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf0a800 }));
+const areaDash = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0x9a9a9a, dashSize: 0.15, gapSize: 0.1 }));
+area.add(areaFill, areaLine, areaDash);
+// geometry is replaced on every change: a bounding sphere from the first (empty) geometry would cull them
+[areaFill, areaLine, areaDash].forEach(o => { o.frustumCulled = false; o.renderOrder = 2; });
+world.add(area);
+let areaKey = "";
+// corner handles (show that the area can be dragged)
+const handleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const handles = [0, 1, 2, 3].map(() => { const h = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), handleMat); area.add(h); return h; });
+function updateArea(a, fy) {
+  if (drag.local && a) a = localArea(a);
+  if (!a || !a.w) { area.visible = false; return; }
+  const k = JSON.stringify(a);
+  area.visible = true;
+  if (k === areaKey) return;
+  areaKey = k;
+  const P = a.w.map(p => new THREE.Vector3(p[0], fy + 0.006, p[2]));
+  const loop = [...P, P[0]];
+  areaLine.geometry.setFromPoints(loop);
+  areaDash.geometry.setFromPoints(loop); areaDash.computeLineDistances();
+  areaFill.geometry.setFromPoints([P[0], P[1], P[2], P[0], P[2], P[3]]);
+  areaFill.visible = areaLine.visible = !!a.enabled;
+  areaDash.visible = !a.enabled;
+  handles.forEach((h, i) => h.position.copy(P[i]));
+  handleMat.color.set(a.enabled ? 0xffc83d : 0xbbbbbb);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- drag the play area
+// the play area lives in the base floor frame (b = R o + t from the engine's "o2b"; o = output frame = world group local)
+const drag = { edge: null, start: null, rect: null, local: null, until: 0, sent: 0 };
+let lastArea = null, lastO2b = null, lastFy = 0;
+const o2b = o => { const M = lastO2b; return { x: M[0][0] * o.x + M[0][1] * o.y + M[0][2] * o.z + M[3][0], z: M[2][0] * o.x + M[2][1] * o.y + M[2][2] * o.z + M[3][2] }; };
+const b2o = b => { const M = lastO2b, d = [b.x - M[3][0], -M[3][1], b.z - M[3][2]];
+  return [M[0][0] * d[0] + M[1][0] * d[1] + M[2][0] * d[2], 0, M[0][2] * d[0] + M[1][2] * d[1] + M[2][2] * d[2]]; };
+function curRect() {
+  if (drag.local) return drag.local;
+  const b = lastArea && lastArea.base;
+  return b ? { L: b.center_x - b.half_width, R: b.center_x + b.half_width, N: b.min_z, F: b.max_z } : null;
+}
+function localArea(a) {
+  const r = drag.local;
+  return Object.assign({}, a, { w: [b2o({ x: r.L, z: r.N }), b2o({ x: r.R, z: r.N }), b2o({ x: r.R, z: r.F }), b2o({ x: r.L, z: r.F })] });
+}
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function floorHit(ev) {  // pointer -> base floor point (x, z) + metres per pixel there
+  const el = renderer.domElement, rc = el.getBoundingClientRect();
+  ndc.set((ev.clientX - rc.left) / rc.width * 2 - 1, -(ev.clientY - rc.top) / rc.height * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -lastFy);
+  const p = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(plane, p)) return null;
+  const dist = p.distanceTo(camera.position);
+  const mpp = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / rc.height;
+  const o = world.worldToLocal(p.clone());
+  return Object.assign(o2b(o), { mpp });
+}
+function hitTest(b) {
+  const r = curRect();
+  if (!r) return null;
+  const tolC = 14 * b.mpp, tolE = 10 * b.mpp;
+  const C = [[r.L, r.N, "LN"], [r.R, r.N, "RN"], [r.R, r.F, "RF"], [r.L, r.F, "LF"]];
+  for (const [x, z, e] of C) if (Math.hypot(b.x - x, b.z - z) < tolC) return e;
+  const inX = b.x > r.L - tolE && b.x < r.R + tolE, inZ = b.z > r.N - tolE && b.z < r.F + tolE;
+  if (inZ && Math.abs(b.x - r.L) < tolE) return "L";
+  if (inZ && Math.abs(b.x - r.R) < tolE) return "R";
+  if (inX && Math.abs(b.z - r.N) < tolE) return "N";
+  if (inX && Math.abs(b.z - r.F) < tolE) return "F";
+  if (b.x > r.L && b.x < r.R && b.z > r.N && b.z < r.F) return "M";
+  return null;
+}
+const rd = v => Math.round(v * 1000) / 1000;
+function sendArea() {
+  const r = drag.local;
+  if (!r) return;
+  drag.sent = performance.now();
+  window.chrome?.webview?.postMessage(JSON.stringify({ type: "area", center_x: rd((r.L + r.R) / 2), half_width: rd((r.R - r.L) / 2), min_z: rd(r.N), max_z: rd(r.F) }));
+}
+renderer.domElement.addEventListener("pointerdown", ev => {
+  if (ev.button !== 0 || !lastO2b || !area.visible) return;
+  const b = floorHit(ev), e = b && hitTest(b);
+  if (!e) return;
+  drag.edge = e; drag.start = b; drag.rect = curRect(); drag.local = Object.assign({}, drag.rect);
+  controls.enabled = false;
+  renderer.domElement.setPointerCapture(ev.pointerId);
+  ev.stopImmediatePropagation();
+}, true);
+renderer.domElement.addEventListener("pointermove", ev => {
+  if (!lastO2b) return;
+  const b = floorHit(ev);
+  if (!drag.edge) {
+    const e = b && area.visible && hitTest(b);
+    renderer.domElement.style.cursor = !e ? "" : e === "M" ? "move" : "grab";
+    return;
+  }
+  if (!b) return;
+  const dx = b.x - drag.start.x, dz = b.z - drag.start.z, r = drag.rect, e = drag.edge;
+  let { L, R, N, F } = r;
+  if (e === "M") { L += dx; R += dx; N += dz; F += dz; }
+  if (e.includes("L")) L = Math.min(r.L + dx, R - 0.6);
+  if (e.includes("R")) R = Math.max(r.R + dx, L + 0.6);
+  if (e.includes("N")) N = Math.min(r.N + dz, F - 0.5);
+  if (e.includes("F")) F = Math.max(r.F + dz, N + 0.5);
+  const s = v => Math.round(v / 0.05) * 0.05;
+  const shift = Math.max(0, -N);
+  drag.local = { L: s(Math.max(L, -8)), R: s(Math.min(R, 8)), N: s(N + shift), F: s(Math.min(F + (e === "M" ? shift : 0), 10)) };
+  areaKey = "";
+  updateArea(lastArea, lastFy);
+  if (performance.now() - drag.sent > 90) sendArea();
+});
+function endDrag(ev) {
+  if (!drag.edge) return;
+  drag.edge = null;
+  controls.enabled = true;
+  sendArea();
+  drag.until = performance.now() + 700;
+  try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch (_) {}
+}
+renderer.domElement.addEventListener("pointerup", endDrag);
+renderer.domElement.addEventListener("pointercancel", endDrag);
+
+// ---------------------------------------------------------------------------------------------------------------- sensor
+// built in the sensor's own frame (x right, y down, z forward); placed with the virtual-camera -> world matrix
+const sensor = new THREE.Group();
+{
+  const W = 0.115, Hh = 0.04, D = 0.04, r = 0.008;
+  const shape = new THREE.Shape();
+  shape.moveTo(-W / 2 + r, -Hh / 2); shape.lineTo(W / 2 - r, -Hh / 2); shape.quadraticCurveTo(W / 2, -Hh / 2, W / 2, -Hh / 2 + r);
+  shape.lineTo(W / 2, Hh / 2 - r); shape.quadraticCurveTo(W / 2, Hh / 2, W / 2 - r, Hh / 2); shape.lineTo(-W / 2 + r, Hh / 2);
+  shape.quadraticCurveTo(-W / 2, Hh / 2, -W / 2, Hh / 2 - r); shape.lineTo(-W / 2, -Hh / 2 + r); shape.quadraticCurveTo(-W / 2, -Hh / 2, -W / 2 + r, -Hh / 2);
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 4, curveSegments: 8 }),
+                              new THREE.MeshPhysicalMaterial({ color: 0x2b2d31, roughness: 0.45, metalness: 0.3, clearcoat: 0.5 }));
+  body.position.z = -D - 0.004; body.castShadow = true;
+  sensor.add(body);
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.012, Hh - 0.01), new THREE.MeshPhysicalMaterial({ color: 0x050507, roughness: 0.08, metalness: 0.2, clearcoat: 1 }));
+  glass.position.z = 0.0042; glass.rotation.y = Math.PI; glass.rotation.y = 0;
+  sensor.add(glass);
+  const lens = (x, rad, col) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(rad, 32), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.05, metalness: 0.6, clearcoat: 1 }));
+    m.position.set(x, 0, 0.0046); sensor.add(m);
+    const ringM = new THREE.Mesh(new THREE.RingGeometry(rad, rad * 1.35, 32), new THREE.MeshStandardMaterial({ color: 0x4a4d55, metalness: 0.8, roughness: 0.3 }));
+    ringM.position.set(x, 0, 0.0045); sensor.add(ringM);
+  };
+  lens(-0.012, 0.0085, 0x14204a); lens(0.022, 0.006, 0x3a0a0a); lens(0.038, 0.004, 0x101010);
+  const led = new THREE.Mesh(new THREE.CircleGeometry(0.0018, 16), new THREE.MeshBasicMaterial({ color: 0x40ff80 }));
+  led.position.set(-0.045, 0.012, 0.0047); sensor.add(led);
+  // mount stem (upwards in the sensor frame = -y)
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.06, 16), new THREE.MeshStandardMaterial({ color: 0x55585f, metalness: 0.7, roughness: 0.35 }));
+  stem.position.set(0, -0.05, -0.02); sensor.add(stem);
+  // view cone
+  const fx = 504, cx = 320, cyTop = 330, cyBot = 576 - 330, Wd = 640, z = 1.4;
+  const tl = new THREE.Vector3(-cx / fx * z, -cyTop / fx * z, z), tr = new THREE.Vector3((Wd - cx) / fx * z, -cyTop / fx * z, z),
+        br = new THREE.Vector3((Wd - cx) / fx * z, cyBot / fx * z, z), bl = new THREE.Vector3(-cx / fx * z, cyBot / fx * z, z), o = new THREE.Vector3(0, 0, 0.005);
+  const cone = new THREE.BufferGeometry().setFromPoints([o, tl, tr, o, tr, br, o, br, bl, o, bl, tl]);
+  cone.computeVertexNormals();
+  const coneMesh = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ color: 0x6aa8ff, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
+  sensor.add(coneMesh);
+  const edges = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([o, tl, o, tr, o, br, o, bl, tl, tr, tr, br, br, bl, bl, tl]),
+                                       new THREE.LineBasicMaterial({ color: 0x6aa8ff, transparent: true, opacity: 0.45 }));
+  sensor.add(edges);
+  const lbl = textSprite("Sensor", "#6aa8ff", 0.022); lbl.position.set(0, -0.16, 0); sensor.add(lbl);
+}
+sensor.matrixAutoUpdate = false;
+world.add(sensor);
+
+// ---------------------------------------------------------------------------------------------------------------- cloud
+const PW = 160, PH = 144, PS = 4;
+const pcGeo = new THREE.BufferGeometry();
+const pcPos = new Float32Array(PW * PH * 3), pcCol = new Float32Array(PW * PH * 3);
+pcGeo.setAttribute("position", new THREE.BufferAttribute(pcPos, 3));
+pcGeo.setAttribute("color", new THREE.BufferAttribute(pcCol, 3));
+const cloud = new THREE.Points(pcGeo, new THREE.PointsMaterial({ size: 0.014, vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false }));
+cloud.frustumCulled = false;
+world.add(cloud);
+let showCloud = true, showLabels = true;
+
+// ---------------------------------------------------------------------------------------------------------------- mannequin
+const SEG = 24;
+const geoCache = {};
+function taper(r0, r1) {  // unit-length tapered tube along +y, r0 at the bottom (parent joint)
+  const k = r0.toFixed(3) + "_" + r1.toFixed(3);
+  return geoCache[k] || (geoCache[k] = new THREE.CylinderGeometry(r1, r0, 1, SEG, 1, true).translate(0, 0.5, 0));
+}
+const SPH = new THREE.SphereGeometry(1, 28, 20);
+const TORSO = (() => {  // chest-to-hip profile, unit height, unit radius
+  const p = [[0.0, 0.0], [0.74, 0.0], [0.8, 0.08], [0.74, 0.3], [0.72, 0.42], [0.82, 0.62], [0.97, 0.82], [0.93, 0.93], [0.62, 1.0], [0.0, 1.02]]
+    .map(([r, y]) => new THREE.Vector2(r, y));
+  return new THREE.LatheGeometry(p, 40);
+})();
+// limbs: [parent, child, r_parent, r_child]
+const LIMBS = [[5, 7, 0.052, 0.042], [6, 8, 0.052, 0.042], [7, 22, 0.040, 0.030], [8, 21, 0.040, 0.030],
+               [9, 11, 0.082, 0.056], [10, 12, 0.082, 0.056], [11, 13, 0.054, 0.038], [12, 14, 0.054, 0.038]];
+const JOINTS = [[5, 0.054], [6, 0.054], [7, 0.043], [8, 0.043], [22, 0.031], [21, 0.031], [11, 0.058], [12, 0.058], [13, 0.040], [14, 0.040]];
+
+function makePerson(p) {
+  const color = p.slot ? SLOT[(p.slot - 1) % 6] : GREY;
+  const mat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.0, clearcoat: 0.55, clearcoatRoughness: 0.35, transparent: true });
+  const dark = new THREE.MeshPhysicalMaterial({ color: 0x15171c, roughness: 0.15, clearcoat: 1, transparent: true });
+  const g = new THREE.Group();
+  const add = (geo, m = mat) => { const x = new THREE.Mesh(geo, m); x.castShadow = true; x.matrixAutoUpdate = false; g.add(x); return x; };
+  const o = {
+    g, mat, dark, key: "", seen: 0,
+    limbs: LIMBS.map(([a, b, r0, r1]) => ({ a, b, m: add(taper(r0, r1)) })),
+    joints: JOINTS.map(([j, r]) => ({ j, r, m: add(SPH) })),
+    torso: add(TORSO), pelvis: add(SPH), neck: add(taper(0.045, 0.04)), head: add(SPH), face: add(SPH, dark),
+    hands: [add(SPH), add(SPH)], feet: [add(SPH), add(SPH)],
+    label: null,
+  };
+  world.add(g);
+  return o;
+}
+
+const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), UPV = new THREE.Vector3(0, 1, 0);
+function placeTube(mesh, a, b) {
+  const d = new THREE.Vector3().subVectors(b, a);
+  const len = Math.max(d.length(), 1e-4);
+  tmpQ.setFromUnitVectors(UPV, d.multiplyScalar(1 / len));
+  mesh.matrix.compose(a, tmpQ, new THREE.Vector3(1, len, 1));
+}
+function placeSphere(mesh, c, sx, sy = sx, sz = sx, q = null) {
+  mesh.matrix.compose(c, q || new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
+}
+function basisQuat(right, up) {  // orthonormal frame from (right, up) -> quaternion
+  const u = up.clone().normalize();
+  const r = right.clone().sub(u.clone().multiplyScalar(right.dot(u))).normalize();
+  const f = new THREE.Vector3().crossVectors(r, u);
+  tmpM.makeBasis(r, u, f);
+  return new THREE.Quaternion().setFromRotationMatrix(tmpM);
+}
+
+function updatePerson(o, p) {
+  const J = p.j3.map(V);
+  for (const l of o.limbs) placeTube(l.m, J[l.a], J[l.b]);
+  for (const s of o.joints) placeSphere(s.m, J[s.j], s.r);
+  const hipL = J[9], hipR = J[10], shoL = J[5], shoR = J[6], neck = J[29];
+  const pel = hipL.clone().add(hipR).multiplyScalar(0.5);
+  const sho = shoL.clone().add(shoR).multiplyScalar(0.5);
+  const up = neck.clone().sub(pel);
+  const tlen = Math.max(up.length(), 0.2);
+  const right = shoR.clone().sub(shoL).add(hipR.clone().sub(hipL));
+  const q = basisQuat(right, up);
+  const sw = Math.max(shoR.distanceTo(shoL), 0.22);
+  // torso from a bit below the hip line to the neck
+  const base = pel.clone().add(up.clone().normalize().multiplyScalar(-0.06));
+  o.torso.matrix.compose(base, q, new THREE.Vector3(sw * 0.52, tlen + 0.03, sw * 0.32));
+  placeSphere(o.pelvis, pel, Math.max(hipR.distanceTo(hipL) * 0.95, 0.16), 0.1, 0.1, q);
+  // neck + head (faces where the nose points)
+  const ears = J[3].clone().add(J[4]).multiplyScalar(0.5);
+  const hc = ears.clone().lerp(J[0], 0.25).add(up.clone().normalize().multiplyScalar(0.02));
+  placeTube(o.neck, neck, hc);
+  const fwd = J[0].clone().sub(ears);
+  const hq = basisQuat(new THREE.Vector3().crossVectors(up, fwd), up);
+  placeSphere(o.head, hc, 0.088, 0.112, 0.1, hq);
+  const facePos = hc.clone().add(new THREE.Vector3(0, 0, 1).applyQuaternion(hq).multiplyScalar(0.045)).add(up.clone().normalize().multiplyScalar(0.012));
+  placeSphere(o.face, facePos, 0.07, 0.045, 0.06, hq);
+  // hands: along the forearm past the wrist
+  [[7, 22], [8, 21]].forEach(([e, w], i) => {
+    const d = J[w].clone().sub(J[e]).normalize();
+    const c = J[w].clone().add(d.clone().multiplyScalar(0.06));
+    tmpQ.setFromUnitVectors(UPV, d);
+    placeSphere(o.hands[i], c, 0.034, 0.07, 0.024, tmpQ.clone());
+  });
+  // feet: heel -> big toe
+  [[17, 15], [20, 18]].forEach(([h, t], i) => {
+    const d = J[t].clone().sub(J[h]);
+    const L = Math.max(d.length(), 0.12);
+    const c = J[h].clone().add(J[t]).multiplyScalar(0.5);
+    tmpQ.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.clone().normalize());
+    placeSphere(o.feet[i], c, 0.045, 0.032, L * 0.6, tmpQ.clone());
+  });
+  // label
+  const key = `P${p.slot ?? "-"}  ID ${p.id}${p.uncertain ? "  crossing" : ""}`;
+  if (key !== o.key) {
+    if (o.label) { o.g.remove(o.label); o.label.material.map.dispose(); }
+    const col = "#" + (p.slot ? SLOT[(p.slot - 1) % 6] : GREY).toString(16).padStart(6, "0");
+    o.label = textSprite(key, col, 0.026);
+    o.g.add(o.label);
+    o.key = key;
+  }
+  o.label.position.copy(hc).add(new THREE.Vector3(0, 0.27, 0));
+  o.label.visible = showLabels;
+  const op = p.uncertain ? 0.55 : 1;
+  o.mat.opacity = op; o.dark.opacity = op;
+  o.mat.color.setHex(p.slot ? SLOT[(p.slot - 1) % 6] : GREY);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- frames
+const people = new Map();
+function b64ToU16(b64) {
+  const s = atob(b64), n = s.length >> 1, out = new Uint16Array(n);
+  for (let i = 0; i < n; i++) out[i] = s.charCodeAt(2 * i) | (s.charCodeAt(2 * i + 1) << 8);
+  return out;
+}
+let frames = 0, fpsT = performance.now(), fps = 0, framed = false;
+function onFrame(m) {
+  const now = performance.now();
+  frames++;
+  if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; }
+  const fy = m.floor_y || 0;
+  floorGroup.position.y = fy;
+  axes.position.set(0, fy, 0);
+  lastArea = m.area; lastO2b = m.o2b || null; lastFy = fy;
+  if (drag.local && !drag.edge && performance.now() > drag.until) { drag.local = null; areaKey = ""; }
+  updateArea(m.area, fy);
+  const M = m.m;
+  if (M) {
+    sensor.matrix.set(M[0][0], M[0][1], M[0][2], M[0][3], M[1][0], M[1][1], M[1][2], M[1][3], M[2][0], M[2][1], M[2][2], M[2][3], 0, 0, 0, 1);
+    lastM = M;
+    if (!framed) { frameView(M); framed = true; }
+    if (m.pc && showCloud) {
+      const d = b64ToU16(m.pc);
+      const [fx, fyy, cx, cy] = m.intr;
+      const col = THEMES[theme].pc;
+      let k = 0;
+      for (let v = 0; v < PH; v++) for (let u = 0; u < PW; u++) {
+        const z = d[v * PW + u] / 1000;
+        if (z <= 0) continue;
+        const x = (u * PS - cx) / fx * z, y = (v * PS - cy) / fyy * z;
+        const wx = M[0][0] * x + M[0][1] * y + M[0][2] * z + M[0][3];
+        const wy = M[1][0] * x + M[1][1] * y + M[1][2] * z + M[1][3];
+        const wz = M[2][0] * x + M[2][1] * y + M[2][2] * z + M[2][3];
+        pcPos[3 * k] = wx; pcPos[3 * k + 1] = wy; pcPos[3 * k + 2] = wz;
+        const h = Math.min(1, Math.max(0, (wy - fy) / 2.0));
+        pcCol[3 * k] = col[0] * (0.6 + 0.4 * h); pcCol[3 * k + 1] = col[1] * (0.6 + 0.4 * h); pcCol[3 * k + 2] = col[2] * (0.65 + 0.35 * h);
+        k++;
+      }
+      pcGeo.setDrawRange(0, k);
+      pcGeo.attributes.position.needsUpdate = true;
+      pcGeo.attributes.color.needsUpdate = true;
+    }
+  }
+  cloud.visible = showCloud;
+  const seen = new Set();
+  for (const p of m.people || []) {
+    let o = people.get(p.id);
+    if (!o) { o = makePerson(p); people.set(p.id, o); }
+    updatePerson(o, p);
+    o.seen = now;
+    seen.add(p.id);
+  }
+  for (const [id, o] of people) {
+    if (!seen.has(id) && now - o.seen > 400) { world.remove(o.g); o.mat.dispose(); o.dark.dispose(); people.delete(id); }
+  }
+  document.getElementById("hud").textContent =
+    `${(m.people || []).length} tracked · frame ${m.frame}${m.total ? " / " + m.total : ""}` + (m.licensed === false ? " · UNLICENSED" : "");
+  document.getElementById("msg").textContent = m.licensed === false ? "Tracking disabled: no valid license" : "";
+}
+
+function frameView(M) {
+  // look from behind and above the sensor towards the middle of its view
+  const cam = new THREE.Vector3(M[0][3], M[1][3], M[2][3]);
+  const f = new THREE.Vector3(M[0][2], 0, M[2][2]).normalize();
+  const target = cam.clone().add(f.clone().multiplyScalar(3)); target.y = 0.9;
+  const side = new THREE.Vector3(-f.z, 0, f.x);
+  camera.position.copy(cam).add(f.clone().multiplyScalar(-1.6)).add(side.multiplyScalar(-1.8)).add(new THREE.Vector3(0, 1.2, 0));
+  camera.position.x *= -1; target.x *= -1;  // the world group is mirrored in x
+  controls.target.copy(target);
+  lastM = M;
+}
+let lastM = null;
+
+function setTheme(t) { theme = t; document.body.className = t; makeFloor(); }
+setTheme("dark");
+camera.position.set(-3, 2.6, -1.5); controls.target.set(0, 0.9, 2.6);
+
+window.chrome?.webview?.addEventListener("message", e => {
+  const m = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+  if (m.type === "frame") onFrame(m);
+  else if (m.type === "theme") setTheme(m.theme);
+  else if (m.type === "options") { showCloud = m.cloud; showLabels = m.labels; }
+  else if (m.type === "reset") { if (lastM) frameView(lastM); }
+});
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+resize();
+(function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
+</script>
+</body>
+</html>

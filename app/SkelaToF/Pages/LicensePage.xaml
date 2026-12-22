@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="SkelaToF.Pages.LicensePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+      <Grid><!-- plain wrapper: ScrollViewer mis-centres width-capped content -->
+        <StackPanel Padding="36,28,36,36" MaxWidth="1000" Spacing="4">
+            <TextBlock Text="License" Style="{StaticResource PageTitleStyle}" />
+            <InfoBar x:Name="StatusBar" IsOpen="True" IsClosable="False" Margin="0,0,0,8" />
+
+            <Border Style="{StaticResource SettingRowStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE7F8;" FontSize="20" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Machine ID" Style="{StaticResource SettingTitleStyle}" />
+                        <TextBlock Text="Send this to your vendor to receive a license for this PC" Style="{StaticResource SettingDescStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                        <TextBlock x:Name="MachineId" FontFamily="{StaticResource MonoFont}" FontSize="15" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+                        <Button Click="Copy_Click" ToolTipService.ToolTip="Copy">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingRowStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE8B5;" FontSize="20" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Install a license" Style="{StaticResource SettingTitleStyle}" />
+                        <TextBlock Text="Select the .kjtlic file you received. It is verified before it is installed." Style="{StaticResource SettingDescStyle}" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Content="Import license…" Click="Import_Click" />
+                </Grid>
+            </Border>
+
+            <TextBlock Text="Installed license" Style="{StaticResource SectionHeaderStyle}" />
+            <Border Style="{StaticResource CardStyle}">
+                <Grid x:Name="Details" ColumnSpacing="24" RowSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Licensed to" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Customer" Grid.Column="1" Text="–" />
+                    <TextBlock Grid.Row="1" Text="Site" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Site" Grid.Row="1" Grid.Column="1" Text="–" />
+                    <TextBlock Grid.Row="2" Text="License ID" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="LicId" Grid.Row="2" Grid.Column="1" Text="–" FontFamily="{StaticResource MonoFont}" />
+                    <TextBlock Grid.Row="3" Text="Issued" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Issued" Grid.Row="3" Grid.Column="1" Text="–" />
+                    <TextBlock Grid.Row="4" Text="Expires" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Expires" Grid.Row="4" Grid.Column="1" Text="–" />
+                    <TextBlock Grid.Row="5" Text="Players" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Players" Grid.Row="5" Grid.Column="1" Text="–" />
+                    <TextBlock Grid.Row="6" Text="Features" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Features" Grid.Row="6" Grid.Column="1" Text="–" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="7" Text="Model" Style="{StaticResource MetricLabelStyle}" />
+                    <TextBlock x:Name="Model" Grid.Row="7" Grid.Column="1" Text="–" />
+                </Grid>
+            </Border>
+            <TextBlock Margin="2,12,0,0" Style="{StaticResource SettingDescStyle}" Text="The tracking model ships encrypted. Its key is only inside a license signed by the vendor for this machine, so the model cannot run on an unlicensed PC. Decrypted model data is kept in memory only." />
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+</Page>

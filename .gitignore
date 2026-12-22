@@ -1,0 +1,50 @@
+# secrets and licences: never commit
+vendor/keys/
+vendor/licenses/
+*.pem
+*.key
+model_key.bin
+*.kjtlic
+.env
+
+# model weights, engines, exports
+*.kjm
+*.kjc
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.plan
+*.safetensors
+training/deploy/
+training/_archive/
+training/data/
+training/dash/
+training/videos/
+training/previews/
+checkpoints/
+timing.cache
+
+# datasets, recordings, test output
+*.kjrec
+*.npz
+*.npy
+*.mkv
+real_data/
+kjt_data/
+test_out/
+recordings/
+
+# builds
+app/**/bin/
+app/**/obj/
+app/**/*.user
+.vs/
+/build/
+tools/fake_bolt/build/
+__pycache__/
+*.pyc
+*.log
+*.err
+*.out

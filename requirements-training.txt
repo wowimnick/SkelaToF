@@ -1,0 +1,15 @@
+# Training, evaluation and export (on top of requirements-engine.txt)
+-r requirements-engine.txt
+torchvision
+timm
+matplotlib
+pandas
+pyarrow
+smplx
+rosbags
+av
+onnx
+onnx-graphsurgeon
+onnxslim
+onnxconverter-common
+onnxruntime-gpu

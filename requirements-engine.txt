@@ -1,0 +1,9 @@
+# Tracking engine (Python 3.11, Windows, NVIDIA driver 570+). PyTorch with CUDA 12.8:
+#   pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0
+tensorrt-cu12==11.5.0.63
+numpy
+scipy
+opencv-python
+cryptography
+nvidia-ml-py

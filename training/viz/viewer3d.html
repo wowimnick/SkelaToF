@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Skeleton Viewer</title>
+<style>
+  :root { --bg: #f6f6f4; --panel: #ffffff; --text: #1c1c1a; --muted: #6b6a64; --border: #dcdad3; --pred: #d9534f; --gt: #2e9d6a; --az: #2f6fd0; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111214; --panel: #1b1c1f; --text: #e8e6e0; --muted: #9a988f; --border: #34353a; --pred: #ff7b72; --gt: #4cc38a; --az: #6ea8ff; } }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  header { padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { font-size: 16px; font-weight: 500; margin: 0; }
+  select, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+  label { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }
+  #view { flex: 1; position: relative; min-height: 300px; }
+  #cap { position: absolute; left: 12px; bottom: 10px; right: 12px; color: var(--muted); font-size: 13px; pointer-events: none; }
+  .k { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>3D skeleton viewer</h1>
+    <select id="frame" aria-label="Frame"></select>
+    <label><input type="checkbox" id="rot" checked> auto-rotate</label>
+    <label><input type="checkbox" id="pts" checked> point cloud</label>
+    <label><input type="checkbox" id="gt" checked> <span class="k" style="background:var(--gt)"></span><span id="gtname">truth</span></label>
+    <label><input type="checkbox" id="pred" checked> <span class="k" style="background:var(--pred)"></span>model</label>
+    <label id="azctl" hidden><input type="checkbox" id="az" checked> <span class="k" style="background:var(--az)"></span>Azure Kinect SDK</label>
+    <span id="clipctl" hidden><button id="play">Pause</button> <input type="range" id="scrub" min="0" value="0" aria-label="Clip position" style="vertical-align:middle;width:180px"> <span id="clippos" style="color:var(--muted)"></span></span>
+    <span id="stepinfo" style="color:var(--muted)"></span>
+  </header>
+  <div id="view"><div id="cap"></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const BONES = [[0,29],[29,5],[29,6],[5,7],[7,22],[6,8],[8,21],[5,9],[6,10],[9,10],[9,11],[11,13],[10,12],[12,14],[13,17],[13,15],[14,20],[14,18],[0,1],[0,2],[1,3],[2,4]];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const view = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.autoRotate = true; controls.autoRotateSpeed = 1.2; controls.enableDamping = true;
+let groups = {}, data = null;
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+
+function b64(s, Type) { const bin = atob(s); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new Type(u8.buffer); }
+
+// Shared across frames: one sphere geometry and one set of materials per colour. Per-frame geometry (point cloud,
+// bone lines) is disposed in clearScene(); otherwise every frame drawn leaks GPU and JS memory (15 per second in clips).
+const SPH = new THREE.SphereGeometry(0.022, 10, 8), MATS = {}, PTS_MAT = new THREE.PointsMaterial({ size: 0.012, vertexColors: true });
+function mats(color) {
+  return MATS[color] || (MATS[color] = { line: new THREE.LineBasicMaterial({ color }), solid: new THREE.MeshBasicMaterial({ color }),
+    wire: new THREE.MeshBasicMaterial({ color, wireframe: true }) });
+}
+function clearScene() {
+  scene.traverse(o => { if (o.geometry && o.geometry !== SPH) o.geometry.dispose(); });
+  scene.clear();
+}
+function skeleton(j, color, vis) {
+  const g = new THREE.Group(), m = mats(color);
+  const pos = [];
+  for (const [a, b] of BONES) pos.push(...j[a], ...j[b]);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.add(new THREE.LineSegments(geo, m.line));
+  j.forEach((p, k) => { const s = new THREE.Mesh(SPH, vis && !vis[k] ? m.wire : m.solid); s.position.set(...p); g.add(s); });
+  return g;
+}
+
+function show(i) {
+  stopClip();
+  if (typeof i === "string" && i[0] === "c") return startClip(extra.clips[+i.slice(1)]);
+  showFrame(data.frames[i], true);
+}
+function showFrame(f, resetCam) {
+  clearScene();
+  const xyz = b64(f.pts, Int16Array), ir = b64(f.ir, Uint8Array);
+  const pos = new Float32Array(xyz.length), col = new Float32Array(xyz.length);
+  for (let k = 0; k < f.n; k++) {
+    pos[3*k] = xyz[3*k] / 1000; pos[3*k+1] = xyz[3*k+1] / 1000; pos[3*k+2] = xyz[3*k+2] / 1000;
+    const v = 0.15 + 0.85 * ir[k] / 255; col[3*k] = col[3*k+1] = col[3*k+2] = v;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  groups.pts = new THREE.Points(geo, PTS_MAT);
+  groups.gt = new THREE.Group(); (f.gt || []).forEach(p => groups.gt.add(skeleton(p.j, css("--gt"))));
+  groups.pred = new THREE.Group(); f.pred.forEach(p => groups.pred.add(skeleton(p.j, css("--pred"), p.vis)));
+  groups.az = new THREE.Group(); (f.az || []).forEach(p => groups.az.add(skeleton(p.j, css("--az"))));
+  document.getElementById("azctl").hidden = !f.az;
+  for (const k of ["pts", "gt", "pred", "az"]) { groups[k].visible = document.getElementById(k).checked; scene.add(groups[k]); }
+  // camera: look at the people (or the room centre), from a little above and in front
+  const people = (f.gt && f.gt.length ? f.gt : f.pred).map(p => p.j[9]);
+  const c = new THREE.Vector3();
+  if (people.length) { people.forEach(p => c.add(new THREE.Vector3(...p))); c.divideScalar(people.length); }
+  else c.set(0, -0.3, 3.2);
+  if (resetCam) { controls.target.copy(c); camera.position.set(c.x + 0.0, c.y + 1.4, c.z - 3.6); controls.update(); }
+  document.getElementById("gtname").textContent = f.gt_label || "truth";
+  const errs = f.err_mm && f.err_mm.length ? ` · model vs ${f.gt_label || "truth"}, per person (${f.err_note || "pelvis-aligned"}): ${f.err_mm.join(", ")} mm` : "";
+  document.getElementById("cap").textContent =
+    `${f.name} · model found ${f.pred.length} ${f.pred.length === 1 ? "person" : "people"}${errs}. ` +
+    (f.cmp11 ? `Same ${f.cmp_n || 11} joints for both, per person: ours ${f.cmp11.map(c => c[0] ?? "missed").join(", ")} mm, Azure ${f.cmp11.map(c => c[1] ?? "missed").join(", ")} mm. ` : "") +
+    "Filled joints: visible (depth read from the sensor). Hollow: judged hidden (estimated). Drag to rotate, scroll to zoom.";
+}
+
+const sel = document.getElementById("frame");
+sel.onchange = () => show(sel.value[0] === "c" ? sel.value : +sel.value);
+// Clips (real recordings, viewer_extra.json): play frame by frame, keeping the camera where the viewer left it.
+let extra = null, clip = null, clipT = 0, timer = null, playing = true;
+const scrub = document.getElementById("scrub"), playBtn = document.getElementById("play");
+function clipFrame(t) {
+  clipT = t; scrub.value = t; showFrame(clip.frames[t], false);
+  document.getElementById("clippos").textContent = `${(t / clip.fps).toFixed(1)} s / ${(clip.frames.length / clip.fps).toFixed(1)} s`;
+  const cap = document.getElementById("cap"); cap.textContent = clip.name + " · " + cap.textContent;
+}
+function tick() { if (playing) clipFrame((clipT + 1) % clip.frames.length); }
+let clipReq = 0;
+async function startClip(c) {
+  // clip frames live in their own file (clips/*.json, ~25 MB each) and are fetched only when the clip is chosen
+  const req = ++clipReq;
+  if (!c.frames) {
+    document.getElementById("cap").textContent = "Loading clip…";
+    const d = await (await fetch(c.file + "?t=" + (c.step || ""), { cache: "no-store" })).json();
+    if (req !== clipReq) return;  // another clip or frame was chosen meanwhile
+    c.frames = d.frames;
+  }
+  clip = c; scrub.max = c.frames.length - 1; document.getElementById("clipctl").hidden = false;
+  showFrame(c.frames[0], true); clipFrame(0); timer = setInterval(tick, 1000 / c.fps);
+}
+function stopClip() {
+  clipReq++;
+  if (timer) clearInterval(timer); timer = null;
+  if (clip && clip.file) delete clip.frames;  // free the previous clip's data
+  clip = null; document.getElementById("clipctl").hidden = true;
+}
+playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; };
+scrub.oninput = () => { playing = false; playBtn.textContent = "Play"; clipFrame(+scrub.value); };
+async function loadExtra() {  // small index of clips; refreshed with the rest so new exports appear without a reload
+  try {
+    const e = await (await fetch("viewer_extra.json?t=" + Date.now(), { cache: "no-store" })).json();
+    if (!extra || e.updated !== extra.updated) extra = e;
+    return true;
+  } catch (err) { return false; }
+}
+for (const k of ["pts", "gt", "pred", "az"]) document.getElementById(k).onchange = e => { if (groups[k]) groups[k].visible = e.target.checked; };
+document.getElementById("rot").onchange = e => controls.autoRotate = e.target.checked;
+let started = false;
+// Reload when a new checkpoint has been exported (every 2,000 training steps), keeping the selected frame and view.
+async function load() {
+  let d;
+  try { d = await (await fetch("viewer_data.json?t=" + Date.now(), { cache: "no-store" })).json(); } catch (e) { return; }
+  const prevExtra = extra;
+  await loadExtra();
+  if (data && d.step === data.step && d.updated === data.updated && extra === prevExtra) return;
+  const keep = sel.value, cam = started ? camera.position.clone() : null, tgt = started ? controls.target.clone() : null;
+  data = d;
+  document.getElementById("stepinfo").textContent = `checkpoint step ${d.step}` +
+    (d.updated ? ` · exported ${new Date(d.updated * 1000).toLocaleTimeString()}` : "");
+  sel.innerHTML = "";
+  d.frames.forEach((f, i) => sel.add(new Option(f.name, i)));
+  if (extra) extra.clips.forEach((c, i) => sel.add(new Option(c.name, "c" + i)));
+  if (keep !== "" && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  if (clip && sel.value[0] === "c") { /* a clip is playing: leave it running */ }
+  else { resize(); show(sel.value[0] === "c" ? sel.value : (+sel.value || 0)); }
+  if (cam) { camera.position.copy(cam); controls.target.copy(tgt); controls.update(); }
+  if (!started) {
+    started = true;
+    renderer.setClearColor(css("--bg"));
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => renderer.setClearColor(css("--bg")));
+    (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+  }
+}
+load();
+setInterval(load, 60000);
+new ResizeObserver(resize).observe(view);
+</script>
+</body>
+</html>
